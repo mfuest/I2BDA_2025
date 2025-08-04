@@ -1,0 +1,276 @@
+---
+title: "Assignment 3"
+subtitle: "Introduction to Bayesian Data Analysis 2025"
+author: 'Maximilian Fuest #03746407'
+format: pdf
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+# Load required packages for data manipulation and Bayesian analysis
+library(readr)
+library(dplyr)
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+# Load additional packages for Bayesian modeling and visualization
+pacman::p_load(tidyverse, rethinking, ggdist, gghalves, ggpubr)
+```
+
+# Data Loading and Preparation
+
+Load the Shaq basketball dataset for analysis. The data contains game statistics for Shaquille O'Neal across multiple seasons.
+
+```{r}
+# Load the Shaq dataset using relative path
+# The data is located in the Data directory relative to the project root
+shaq <- read_csv('../../Data/shaq.csv')
+shaq
+
+# Display basic information about the dataset
+cat("Dataset dimensions:", dim(shaq), "\n")
+cat("Columns:", paste(colnames(shaq), collapse = ", "), "\n")
+cat("Seasons range:", range(shaq$Season), "\n")
+```
+
+# Task Set 1: Model Training and Estimation
+
+For Tasks 1.1 and 1.2, we create a training dataset using seasons 1-5 and estimate regression models to predict points scored.
+
+## Task 1.1: Simple Linear Regression Model
+
+**Problem**: Estimate a simple regression model predicting points (PTS) from field goal attempts (FGA) using training data from seasons 1-5. The intercept should represent expected points given average FGA.
+
+```{r}
+# Create training dataset (seasons 1-5) and test dataset (seasons 6-10)
+shaq_training <- filter(shaq, Season <= 5)
+shaq_test <- filter(shaq, Season >= 6)
+
+# Display dataset sizes
+cat("Training set size:", nrow(shaq_training), "games\n")
+cat("Test set size:", nrow(shaq_test), "games\n")
+
+# Calculate mean FGA for centering the model
+FGA_bar <- round(mean(shaq_training$FGA), 0)
+cat("Mean FGA in training set:", FGA_bar, "\n")
+
+# Fit simple linear regression model using quadratic approximation
+# The model is centered so the intercept represents expected points at average FGA
+m_simple <- quap(
+  alist(
+    PTS ~ dnorm(mu, sigma),           # likelihood: points follow normal distribution
+    mu <- a + b * (FGA - FGA_bar),    # linear predictor with centered FGA
+    # priors
+    a ~ dnorm(20, 5),                 # prior for intercept (expected PTS at average FGA)
+    b ~ dunif(0, 3),                  # prior for slope (positive relationship expected)
+    sigma ~ dunif(0, 10)              # prior for residual standard deviation
+  ),
+  data = shaq_training
+)
+
+# Display posterior summary
+precis(m_simple)
+
+# Interpretation: The model shows a strong positive relationship between FGA and PTS.
+# The intercept (a) represents expected points when FGA equals the mean (centered at 0).
+# The slope (b) indicates how many additional points are expected per additional FGA.
+```
+
+## Task 1.2: Multiple Regression Model
+
+**Problem**: Estimate a multiple regression model adding free throw attempts (FTA) as a second predictor. The intercept should represent expected points given average FGA and FTA.
+
+```{r}
+# Calculate mean FTA for centering the second predictor
+FTA_bar <- round(mean(shaq_training$FTA), 0)
+cat("Mean FTA in training set:", FTA_bar, "\n")
+
+# Fit multiple regression model with both FGA and FTA as predictors
+m_multiple <- quap(
+  alist(
+    PTS ~ dnorm(mu, sigma),                                    # likelihood
+    mu <- a + b1 * (FGA - FGA_bar) + b2 * (FTA - FTA_bar),    # linear predictor with both predictors centered
+    # priors
+    a ~ dnorm(20, 5),                                          # prior for intercept (expected PTS at average FGA and FTA)
+    b1 ~ dunif(0, 3),                                          # prior for FGA slope
+    b2 ~ dunif(0, 1),                                          # prior for FTA slope (smaller effect expected)
+    sigma ~ dunif(0, 10)                                       # prior for residual standard deviation
+  ),
+  data = shaq_training
+)
+
+# Display posterior summary
+precis(m_multiple)
+
+# Interpretation: The multiple regression model includes both field goal attempts and 
+# free throw attempts as predictors. The intercept now represents expected points 
+# when both FGA and FTA are at their respective means. Both predictors show positive 
+# relationships with points scored, with FGA having a larger effect than FTA.
+```
+
+# Task Set 2: Out-of-Sample Prediction
+
+We now evaluate how well the trained models predict performance in seasons 6-10 (out-of-sample data).
+
+## Task 2.1: Simple Model Predictions
+
+**Problem**: Use posterior samples from the simple regression model to predict points in seasons 6-10 and compare with actual point distributions.
+
+```{r}
+# Extract posterior samples from the simple model
+set.seed(42)
+post_smp <- extract.samples(m_simple, n = 1000)
+
+# Generate predictions for each posterior sample
+# For each sample, predict points for all test games
+pred_mat <- sapply(1:1000, function(i)
+  rnorm(nrow(shaq_test),
+        mean = post_smp$a[i] + post_smp$b[i] * (shaq_test$FGA - FGA_bar),
+        sd = post_smp$sigma[i])
+)
+
+# Convert predictions to data frame for plotting
+pred_df <- tibble(PTS_pred = as.vector(pred_mat))
+
+# Create comparison plot of predicted vs actual point distributions
+ggplot() +
+  geom_histogram(data = pred_df, aes(x = PTS_pred, y = ..density..), 
+                 fill = "red", alpha = 0.7, bins = 30) +
+  geom_histogram(data = shaq_test, aes(x = PTS, y = ..density..), 
+                 fill = "green", alpha = 0.7, bins = 30) +
+  labs(title = "Simple Model: Predicted vs. Actual Points (Seasons 6–10)",
+       x = "Points", y = "Density",
+       subtitle = "Red = Predicted, Green = Actual") +
+  theme_minimal()
+
+# Interpretation: The plot shows how well the simple model predicts out-of-sample 
+# performance. The overlap between predicted and actual distributions indicates 
+# the model's predictive accuracy.
+```
+
+## Task 2.2: Multiple Model Predictions
+
+**Problem**: Use posterior samples from the multiple regression model to predict points in seasons 6-10 and compare with actual point distributions.
+
+```{r}
+# Extract posterior samples from the multiple regression model
+set.seed(42)
+post_smp_multiple <- extract.samples(m_multiple, n = 1000)
+
+# Generate predictions using both FGA and FTA predictors
+pred_mat_multiple <- sapply(1:1000, function(i)
+  rnorm(nrow(shaq_test),
+        mean = post_smp_multiple$a[i] +
+               post_smp_multiple$b1[i] * (shaq_test$FGA - FGA_bar) +
+               post_smp_multiple$b2[i] * (shaq_test$FTA - FTA_bar),
+        sd = post_smp_multiple$sigma[i])
+)
+
+# Convert predictions to data frame for plotting
+pred_df_multiple <- tibble(PTS_pred = as.vector(pred_mat_multiple))
+
+# Create comparison plot for multiple regression model
+ggplot() +
+  geom_histogram(data = pred_df_multiple, aes(x = PTS_pred, y = ..density..), 
+                 fill = "red", alpha = 0.7, bins = 30) +
+  geom_histogram(data = shaq_test, aes(x = PTS, y = ..density..), 
+                 fill = "green", alpha = 0.7, bins = 30) +
+  labs(title = "Multiple Model: Predicted vs. Actual Points (Seasons 6–10)",
+       x = "Points", y = "Density",
+       subtitle = "Red = Predicted, Green = Actual") +
+  theme_minimal()
+
+# Interpretation: The multiple regression model incorporates both FGA and FTA, 
+# potentially providing better predictions than the simple model. The comparison 
+# with actual data shows how well this more complex model performs out-of-sample.
+```
+
+# Task Set 3: Model Comparison and Error Analysis
+
+## Task 3.1: Sum of Squared Errors Comparison
+
+**Problem**: Write a function to compute sum of squared errors and compare the predictive performance of both models.
+
+```{r}
+# Define error function to compute sum of squared errors
+error <- function(y_hat, y) {
+  sum((y_hat - y)^2)
+}
+
+# Calculate mean predicted values for each game across all posterior samples
+y_hat_simple <- colMeans(pred_mat)
+y_hat_multiple <- colMeans(pred_mat_multiple)
+
+# Get observed values from test set
+y_obs <- shaq_test$PTS
+
+# Compute sum of squared errors for both models
+sse_simple <- error(y_hat_simple, y_obs)
+sse_multiple <- error(y_hat_multiple, y_obs)
+
+# Display results
+cat("Sum of Squared Errors:\n")
+cat("Simple Model: ", round(sse_simple, 2), "\n")
+cat("Multiple Model: ", round(sse_multiple, 2), "\n")
+
+# Determine which model performs better
+if (sse_multiple < sse_simple) {
+  cat("\nThe multiple regression model provides better predictions (lower SSE).\n")
+} else {
+  cat("\nThe simple regression model provides better predictions (lower SSE).\n")
+}
+
+# Interpretation: Lower SSE indicates better predictive performance. 
+# The model with the smaller SSE has predictions that are closer to the actual values.
+```
+
+## Task 3.2: Prediction Error Distribution Analysis
+
+**Problem**: Analyze the distribution of prediction errors for both models to understand their performance characteristics.
+
+```{r}
+# Calculate prediction errors (predicted - actual) for both models
+errors_simple <- rowMeans(pred_mat) - shaq_test$PTS
+errors_multiple <- rowMeans(pred_mat_multiple) - shaq_test$PTS
+
+# Create data frame for plotting
+errors_df <- tibble(
+  error = c(errors_simple, errors_multiple),
+  model = rep(c("Simple", "Multiple"), each = length(shaq_test$PTS))
+)
+
+# Plot error distributions
+ggplot(errors_df, aes(x = error, fill = model)) +
+  geom_density(alpha = 0.6) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "black") +
+  labs(title = "Distribution of Prediction Errors",
+       x = "Prediction Error (Predicted - Actual)", 
+       y = "Density",
+       subtitle = "Dashed line at 0 represents perfect predictions") +
+  theme_minimal() +
+  scale_fill_manual(values = c("Simple" = "blue", "Multiple" = "red"))
+
+# Calculate summary statistics for errors
+error_summary <- errors_df %>%
+  group_by(model) %>%
+  summarise(
+    mean_error = mean(error),
+    sd_error = sd(error),
+    median_error = median(error),
+    .groups = 'drop'
+  )
+
+print(error_summary)
+
+# Interpretation: The error distributions show how well each model predicts.
+# Errors centered around 0 indicate unbiased predictions. Smaller spread 
+# indicates more precise predictions. The model with errors closer to 0 
+# and smaller variance generally performs better.
+```

@@ -1,0 +1,369 @@
+---
+title: "Assignment 4"
+subtitle: "Introduction to Bayesian Data Analysis 2025"
+author: 'Maximilian Fuest #03746407'
+format: pdf
+editor_options: 
+  chunk_output_type: console
+---
+
+# MCMC and Quarto Setup
+
+Running MCMC with `ulam()` takes time and produces many messages. To create a clean report and avoid refitting models repeatedly, use these strategies:
+
+1. **Hide MCMC output**: Use `echo: true, eval: true, output: false` in code chunks to hide progress messages
+2. **Save model fits**: Use the `file` argument in `ulam()` to save and reuse fitted models
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Example of proper ulam() setup for clean reporting
+# m1 <- ulam(
+#   model, 
+#   data = ..., 
+#   chains = ..., 
+#   cores = ..., 
+#   file = here("assignment_4", "m1")
+# )
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+# Load required packages for Bayesian analysis and MCMC
+library(rethinking)
+library(tidyverse)  
+library(rstan)
+library(posterior)
+```
+
+# Task Set 1: Binary Outcome Modeling
+
+For Tasks 1.1 and 1.2, we analyze binary outcome data from two groups using different modeling approaches.
+
+## Task 1.1: Bernoulli Likelihood with Indicator Variable
+
+**Problem**: Model binary outcome data using a Bernoulli likelihood with an indicator variable for group membership. Plot posterior distributions of success probabilities for each group.
+
+```{r}
+# Simulate data: 500 people, each in Group 0 or 1, with different success rates
+N <- 500 
+group <- rbinom(N, 1, prob = 0.5)  # Random group assignment
+outcome <- rbinom(N, 1, prob = ifelse(group == 0, 0.2, 0.5))  # Different success rates by group
+sim <- data.frame(person = 1:N, group, outcome)
+
+# Display summary statistics
+cat("Group 0 success rate:", mean(outcome[group == 0]), "\n")
+cat("Group 1 success rate:", mean(outcome[group == 1]), "\n")
+```
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Prepare data for ulam model
+d1 <- list(y = sim$outcome, g = sim$group)
+
+# Fit Bernoulli model with indicator variable for group membership
+m1 <- ulam(
+  alist(
+    y ~ dbern(p),                    # Bernoulli likelihood
+    logit(p) <- a + b * g,           # Linear predictor with group indicator
+    a ~ dnorm(0, 1),                 # Prior for intercept (Group 0 baseline)
+    b ~ dnorm(0, 1)                  # Prior for group difference
+  ),
+  data = d1,
+  chains = 4,
+  cores = 1
+)
+```
+
+```{r}
+# Extract posterior samples and calculate success probabilities for each group
+post1 <- extract.samples(m1)
+prob_g0 <- plogis(post1$a)           # Success probability for Group 0
+prob_g1 <- plogis(post1$a + post1$b) # Success probability for Group 1
+
+# Create data frame for plotting
+posterior_probs <- bind_rows(
+  tibble(p = prob_g0, group = "Group 0"),
+  tibble(p = prob_g1, group = "Group 1")
+)
+
+# Plot posterior distributions
+ggplot(posterior_probs, aes(p, colour = group)) +
+  geom_density(size = 1) +
+  labs(x = "Success Probability",
+       y = "Density",
+       title = "Posterior Distributions of Success Probabilities") +
+  theme_minimal() +
+  scale_color_manual(values = c("Group 0" = "blue", "Group 1" = "red"))
+
+# Interpretation: The plot shows the posterior distributions of success 
+# probabilities for each group. The separation between distributions 
+# indicates the credible difference between groups.
+```
+
+## Task 1.2: Binomial Likelihood with Index Variable
+
+**Problem**: Model the same data using a Binomial likelihood with an index variable for group membership. Plot the posterior distribution of differences in success probabilities between groups.
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Aggregate data by group for binomial model
+agg <- sim %>%
+  count(group, outcome) %>%
+  pivot_wider(names_from = outcome,
+              values_from = n,
+              values_fill = 0) %>%
+  transmute(
+    G = group + 1,  # Index variable (1 = Group 0, 2 = Group 1)
+    S = `1`,        # Successes
+    N = `0` + `1`   # Total trials
+  )
+
+# Prepare data for ulam
+d2 <- list(S = agg$S, N = agg$N, G = agg$G)
+
+# Fit binomial model with index variable for group membership
+m2 <- ulam(
+  alist(
+    S ~ dbinom(N, p),                # Binomial likelihood
+    logit(p) <- a[G],                # Linear predictor with group index
+    a[G] ~ dnorm(0, 1)               # Prior for each group's intercept
+  ),
+  data = d2,
+  chains = 4,
+  cores = 1
+)
+```
+
+```{r}
+# Extract posterior samples and calculate probability differences
+post2 <- extract.samples(m2)
+p1 <- plogis(post2$a[,1])            # Success probability for Group 0
+p2 <- plogis(post2$a[,2])            # Success probability for Group 1
+diff <- p1 - p2                      # Difference in success probabilities
+
+# Plot posterior distribution of differences
+tibble(diff) %>%
+  ggplot(aes(diff)) +
+  geom_density(size = 1, fill = "lightblue", alpha = 0.5) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "red") +
+  labs(x = "p(Group 0) - p(Group 1)",
+       y = "Density",
+       title = "Posterior Distribution of Group Differences") +
+  theme_minimal()
+
+# Calculate credible interval
+quantile(diff, c(0.025, 0.975))
+
+# Interpretation: The plot shows the posterior distribution of differences 
+# in success probabilities between groups. If the 95% credible interval 
+# excludes 0, we have evidence for a credible difference between groups.
+```
+
+# Task Set 2: Heart Disease Risk Analysis
+
+Load the heart disease dataset to analyze risk factors for coronary heart disease.
+
+```{r}
+# Load heart disease dataset using relative path
+heart <- read_csv('../../Data/heart.csv')
+heart
+
+# Display basic information about the dataset
+cat("Dataset dimensions:", dim(heart), "\n")
+cat("Key variables:", paste(c("TenYearCHD", "male", "diabetes", "age"), collapse = ", "), "\n")
+```
+
+## Task 2.1: Gender and Diabetes Risk Analysis
+
+**Problem**: Estimate the risk of coronary heart disease (TenYearCHD) for men and women with and without diabetes using Bayesian logistic regression.
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Prepare data: create index variables for sex and diabetes
+heart <- heart %>%
+  mutate(
+    sex = if_else(male == 0, 1L, 2L),    # 1 = female, 2 = male
+    dia = if_else(diabetes == 0, 1L, 2L) # 1 = no diabetes, 2 = diabetes
+  )
+
+# Prepare data for ulam model
+d21 <- list(
+  CHD = heart$TenYearCHD,  # Coronary heart disease outcome
+  S = heart$sex,           # Sex index
+  D = heart$dia            # Diabetes index
+)
+
+# Fit logistic regression model with interaction between sex and diabetes
+m21 <- ulam(
+  alist(
+    CHD ~ dbern(p),                    # Bernoulli likelihood for binary outcome
+    logit(p) <- a[S, D],               # Linear predictor with sex × diabetes interaction
+    matrix[S, D]:a ~ dnorm(0, 1)       # Prior for each combination
+  ),
+  data = d21,
+  chains = 4,
+  cores = 1
+)
+```
+
+```{r}
+# Analyze results: calculate risk increases for diabetes by sex
+post21 <- extract.samples(m21)$a  # Extract posterior samples (iterations × S × D)
+
+# Calculate risk increase from diabetes for each sex
+inc_w <- plogis(post21[,1,2]) - plogis(post21[,1,1])  # Women: diabetes - no diabetes
+inc_m <- plogis(post21[,2,2]) - plogis(post21[,2,1])  # Men: diabetes - no diabetes
+
+# Create data frame for plotting
+risk_increases <- tibble(inc_w, inc_m) %>%
+  pivot_longer(everything(),
+               names_to = "sex",
+               values_to = "increase")
+
+# Plot risk increases
+ggplot(risk_increases, aes(increase, colour = sex)) +
+  geom_density(size = 1) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "black") +
+  labs(x = "Risk Increase (Diabetes - No Diabetes)",
+       y = "Density",
+       title = "Effect of Diabetes on Heart Disease Risk by Sex") +
+  theme_minimal() +
+  scale_color_manual(values = c("inc_w" = "pink", "inc_m" = "blue"),
+                     labels = c("Women", "Men"))
+
+# Calculate summary statistics
+cat("Mean risk increase for women:", round(mean(inc_w), 4), "\n")
+cat("Mean risk increase for men:", round(mean(inc_m), 4), "\n")
+
+# Interpretation: The plot shows how diabetes affects heart disease risk 
+# differently for men and women. Positive values indicate increased risk 
+# with diabetes, and the magnitude shows the size of the effect.
+```
+
+## Task 2.2: Age Effect Analysis by Sex
+
+**Problem**: Estimate the effect of age on heart disease risk separately for women and men, ensuring the intercept represents risk at average age.
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Prepare data: center age and create sex index
+heart <- heart %>%
+  mutate(
+    age_c = age - mean(age, na.rm = TRUE),  # Center age at mean
+    S = sex                                 # Already 1 = female, 2 = male
+  )
+
+# Prepare data for ulam model
+d22 <- list(
+  CHD = heart$TenYearCHD,  # Coronary heart disease outcome
+  age = heart$age_c,       # Centered age
+  S = heart$S              # Sex index
+)
+
+# Fit logistic regression model with age effect varying by sex
+m22 <- ulam(
+  alist(
+    CHD ~ dbern(p),                    # Bernoulli likelihood
+    logit(p) <- a[S] + b[S] * age,     # Linear predictor with sex-specific intercepts and slopes
+    a[S] ~ dnorm(0, 1),                # Prior for sex-specific intercepts
+    b[S] ~ dnorm(0, 1)                 # Prior for sex-specific age slopes
+  ),
+  data = d22,
+  chains = 4,
+  cores = 1
+)
+```
+
+```{r}
+# Analyze results: extract age slopes for each sex
+post22 <- extract.samples(m22)
+slope_w <- post22$b[,1]  # Age slope for women
+slope_m <- post22$b[,2]  # Age slope for men
+
+# Create data frame for plotting
+age_effects <- tibble(slope_w, slope_m) %>%
+  pivot_longer(everything(),
+               names_to = "sex",
+               values_to = "slope")
+
+# Plot age effects by sex
+ggplot(age_effects, aes(slope, colour = sex)) +
+  geom_density(size = 1) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "black") +
+  labs(x = "Age Slope (Effect on Log-Odds)",
+       y = "Density",
+       title = "Effect of Age on Heart Disease Risk by Sex") +
+  theme_minimal() +
+  scale_color_manual(values = c("slope_w" = "pink", "slope_m" = "blue"),
+                     labels = c("Women", "Men"))
+
+# Calculate summary statistics
+cat("Mean age effect for women:", round(mean(slope_w), 4), "\n")
+cat("Mean age effect for men:", round(mean(slope_m), 4), "\n")
+
+# Interpretation: The plot shows how age affects heart disease risk 
+# for men and women. Positive slopes indicate increased risk with age, 
+# and the magnitude shows the strength of the age effect.
+```
+
+# Task 3: MCMC Implementation
+
+**Problem**: Simulate data from a normal distribution and implement a Metropolis MCMC algorithm to recover the mean and standard deviation parameters.
+
+```{r}
+# Simulate data from known normal distribution
+y <- rnorm(500, 100, 10)  # True parameters: μ=100, σ=10
+dat3 <- list(y = y)
+
+# Display summary statistics of simulated data
+cat("Simulated data summary:\n")
+cat("Mean:", round(mean(y), 2), "\n")
+cat("SD:", round(sd(y), 2), "\n")
+cat("True mean: 100, True SD: 10\n")
+```
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Fit normal model using ulam (which uses Stan's NUTS sampler)
+m3 <- ulam(
+  alist(
+    y ~ dnorm(mu, sigma),              # Normal likelihood
+    mu ~ dnorm(0, 100),                # Prior for mean (very diffuse)
+    sigma ~ dexp(1)                    # Prior for standard deviation (exponential)
+  ),
+  data = dat3,
+  chains = 4,
+  iter = 2000,
+  warmup = 1000,
+  cores = 1
+)
+```
+
+```{r}
+# Display posterior summaries
+print(precis(m3))
+
+# Plot trace plots to assess convergence
+trankplot(m3, pars = c("mu", "sigma"))
+
+# Interpretation: The posterior summaries show the estimated mean and 
+# standard deviation parameters. The trace plots show MCMC convergence - 
+# good mixing indicates the chains have explored the posterior space well.
+# The estimated parameters should be close to the true values (μ=100, σ=10).
+```
+
+

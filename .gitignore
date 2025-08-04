@@ -1,0 +1,59 @@
+# R specific files
+.RData
+.Rhistory
+.Ruserdata
+.Rapp.history
+
+# RStudio files
+.Rproj.user/
+*.Rproj
+
+# macOS files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
+*~
+
+# Log files
+*.log
+
+# Output files
+*.pdf
+*.html
+*.docx
+*.pptx
+
+# Data files (if they're large)
+# *.csv
+# *.rds
+
+# Model fit files (can be regenerated)
+*.rds
+
+# R package files
+*.tar.gz
+*.tgz
+*.zip
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db 

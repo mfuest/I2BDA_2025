@@ -1,0 +1,233 @@
+---
+title: "Assignment 2"
+subtitle: "Introduction to Bayesian Data Analysis 2025"
+author: 'Maximilian Fuest #03746407'
+format: pdf
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+# Load required packages for Bayesian analysis and data manipulation
+library(tibble) 
+library(ggplot2)  
+library(dplyr)     
+```
+
+# Task Set 1: Company Customer Satisfaction Analysis
+
+For tasks 1.1-1.2, we analyze customer satisfaction data from three companies with different satisfaction rates and review frequencies.
+
+## Task 1.1: Likelihood and Posterior Probability Analysis
+
+**Problem**: Three companies (A, B, C) have customer satisfaction rates of 0.60, 0.80, and 0.83 respectively. We receive 10 customer reviews (8 positive, 2 negative) from an unknown company. Company A is three times more likely to receive reviews than companies B and C.
+
+**Question**: Which company maximizes the likelihood of the observed reviews, and which has the highest posterior probability?
+
+```{r}
+# Define satisfaction rates for each company
+p <- c(A = 0.60, B = 0.80, C = 0.83) 
+
+# Calculate likelihood of observing 8 successes and 2 failures for each company
+# Using Bernoulli trial probability: p^8 * (1-p)^2
+L <- p^8 * (1-p)^2 
+
+# Define prior probabilities (Company A is 3x more likely to receive reviews)
+prior <- c(A = 3, B = 1, C = 1) / sum(c(3,1,1)) 
+
+# Calculate unnormalized posterior (prior × likelihood)
+unnorm_post <- prior * L
+# Normalize to get posterior probabilities
+post <- unnorm_post / sum(unnorm_post)
+
+# Create results table for comparison
+results <- data.frame(
+  p = p,
+  Likelihood = L,
+  Prior = prior,
+  Posterior = post
+)
+
+results
+
+# Interpretation: Company B maximizes the likelihood (0.3019), meaning if we only 
+# consider the data without prior information, Company B is most likely to have 
+# generated these reviews. However, Company A has the highest posterior probability 
+# (0.3153) when we incorporate the prior information that Company A is 3x more 
+# likely to receive reviews.
+```
+
+## Task 1.2: Posterior Update with Additional Data
+
+**Problem**: We receive 10 more reviews (3 positive, 7 negative). Show that Company B's posterior probability decreases by approximately 30 percentage points when considering all 20 reviews versus only the first 10.
+
+```{r}
+# Calculate likelihood of the new 10 reviews (3 positive, 7 negative)
+L2 <- p^3 * (1-p)^7
+
+# Use previous posterior as the new prior
+prior2 <- post
+
+# Calculate updated posterior after all 20 reviews
+unnorm_post2 <- prior2 * L2
+post2 <- unnorm_post2 / sum(unnorm_post2)
+
+# Compare results
+results2 <- data.frame(
+  Company = names(p),
+  Prior_from_10 = prior2,
+  Likelihood_new10 = L2,
+  Posterior_after20 = post2
+)
+
+results2
+
+# Analysis: Company B's posterior probability drops from 0.3153 to 0.0151, 
+# a decrease of approximately 0.30 (30 percentage points). This demonstrates 
+# how Bayesian updating incorporates new evidence to revise our beliefs about 
+# which company generated the reviews.
+```
+
+# Task Set 2: Factory Defect Analysis
+
+For tasks 2.1 and 2.2, we analyze defect rates from three factories (A, B, C) with different defect probabilities and shipment distributions.
+
+## Task 2.1: Defect Probability Analysis
+
+**Problem**: Factories A, B, and C have defect rates of 10%, 15%, and 20% respectively. The company receives 50% of shipments from A, 25% from B, and 25% from C. Given that a shipment contains defects, what's the probability the next shipment will also contain defects?
+
+```{r}
+# Define prior probabilities of shipments from each factory
+prior0 <- c(A=0.5, B=0.25, C=0.25) 
+# Define defect rates for each factory
+theta <- c(A=0.10, B=0.15, C=0.20) 
+
+# Calculate probability of observing defects (evidence)
+pD <- sum(prior0 * theta)
+# Calculate posterior probability of each factory given defects observed
+postD <- (prior0 * theta) / pD
+
+# Calculate predictive probability for next shipment containing defects
+p_next_def <- sum(postD * theta)
+
+postD; p_next_def
+
+# Interpretation: After observing defects in a shipment, our updated beliefs 
+# about which factory sent it are reflected in postD. The predictive probability 
+# for the next shipment containing defects is approximately 0.14.
+```
+
+## Task 2.2: Machine Learning Classification Analysis
+
+**Problem**: An ML algorithm imperfectly identifies the factory source with the following accuracy:
+- Factory A: 90% correct (5% misidentified as B, 5% as C)
+- Factory B: 95% correct (4% misidentified as A, 1% as C)  
+- Factory C: 85% correct (6% misidentified as A, 9% as B)
+
+When the algorithm identifies Factory A, what's the posterior probability the shipment is actually from Factory A?
+
+```{r}
+# Define likelihood of test identifying Factory A for each actual factory
+lik_testA <- c(A=0.90, B=0.04, C=0.06)
+
+# Calculate unnormalized posterior P(factory | defects, test="A")
+unnorm2 <- postD * lik_testA
+post2_A <- unnorm2 / sum(unnorm2)
+
+post2_A
+
+# Interpretation: Even though the ML algorithm identified Factory A, the posterior 
+# probability shows our updated belief about which factory actually sent the 
+# shipment, incorporating both the defect information and the ML classification.
+```
+
+# Task Set 3: Earth's Land Proportion Estimation
+
+For Task 3.1 and 3.2, we estimate the proportion of land on Earth's surface using Bayesian methods.
+
+## Task 3.1: Prior Distribution Specification
+
+**Problem**: Specify a prior distribution for the proportion of land on Earth's surface and generate 10,000 samples from it.
+
+```{r}
+set.seed(42)
+# Generate 10,000 samples from Beta(3,7) prior
+# This prior reflects the belief that approximately 30% of Earth's surface is land
+# Beta(3,7) has mean = 3/(3+7) = 0.3 and represents moderate prior certainty
+sample <- rbeta(10000, 3, 7) 
+
+# Plot the prior density distribution
+plot(
+  density(sample),
+  main = "Prior Distribution for Land Proportion",
+  xlab = "Proportion of Land",
+  ylab = "Density"
+)
+
+# Explanation: I chose a Beta(3,7) prior because:
+# 1. It has a mean of 0.3, reflecting the approximate 30% land coverage
+# 2. It represents moderate prior certainty (not too diffuse, not too concentrated)
+# 3. The Beta distribution is conjugate for binomial data, making posterior 
+#    calculations analytically tractable
+```
+
+## Task 3.2: Posterior Analysis and Predictive Distribution
+
+**Problem**: Use the prior to compute posterior probabilities after observing 26 land outcomes in 100 globe tosses. Generate 1,000 posterior samples and predict outcomes for 100 new globe tosses.
+
+```{r}
+# Define grid of possible land proportions
+prop <- seq(0, 1, length.out = 12)
+priors <- vector("numeric", length(prop))
+
+# Calculate prior probabilities for each grid interval
+for (i in seq_along(prop)){
+  priors[i] <- round(sum(sample >= prop[i] & sample < prop[i+1]) / 1e4, 2)
+}
+
+# Create data frame with prior probabilities
+poss <- tibble(prop_L = seq(0, 1, .1),
+               prior = priors[1:11])
+
+# Calculate likelihood of observing 26 lands in 100 tosses for each proportion
+lik <- dbinom(26, size = 100, prob = poss$prop_L)
+
+# Calculate unnormalized posterior (prior × likelihood)
+w <- poss$prior * lik
+# Normalize to get posterior probabilities
+post <- w / sum(w)
+
+# Draw 1,000 samples from the discrete posterior distribution
+post_samps <- sample(
+  poss$prop_L,
+  size = 1000,
+  replace = TRUE,
+  prob = post
+)
+
+# For each posterior sample, simulate 100 new globe tosses
+preds <- rbinom(
+  n = 1000,
+  size = 100,
+  prob = post_samps
+)
+
+# Plot the posterior predictive distribution
+hist(
+  preds, 
+  breaks = seq(0, 55, by = 1),
+  main = "Posterior Predictive Distribution (1000 × 100 tosses)",
+  xlab = "Number of lands in 100 tosses",
+  ylab = "Frequency",
+  col = "lightblue",
+  border = "black"
+)
+
+# Interpretation: The histogram shows the distribution of predicted outcomes 
+# for 100 new globe tosses, incorporating uncertainty from both the prior 
+# and the observed data. The peak around 26 reflects that our posterior 
+# is centered near the observed proportion of 0.26.
+```

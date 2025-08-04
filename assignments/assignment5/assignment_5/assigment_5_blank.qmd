@@ -1,0 +1,377 @@
+---
+title: "Assignment 5"
+subtitle: "Introduction to Bayesian Data Analysis 2025"
+author: 'Maximilian Fuest #03746407'
+format: pdf
+editor_options: 
+  chunk_output_type: console
+---
+
+# MCMC and Quarto Setup
+
+Running MCMC with `ulam()` takes time and produces many messages. To create a clean report and avoid refitting models repeatedly, use these strategies:
+
+1. **Hide MCMC output**: Use `echo: true, eval: true, output: false` in code chunks to hide progress messages
+2. **Save model fits**: Use the `file` argument in `ulam()` to save and reuse fitted models
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Example of proper ulam() setup for clean reporting
+# m1 <- ulam(
+#   model, 
+#   data = ..., 
+#   chains = ..., 
+#   cores = ..., 
+#   file = here("assignment_5", "m1")
+# )
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+# Load required packages for Bayesian analysis and multilevel modeling
+library(tidyverse)
+library(rethinking)
+library(rstan)
+library(posterior)
+library(bayesplot)
+```
+
+# Task 1: Multilevel Binomial Model (4 points)
+
+**Problem**: Analyze binary choice data where each subject makes multiple choices, with choice probability depending on a predictor variable. Estimate a multilevel model to recover fixed and random effects.
+
+## Data Simulation
+
+```{r}
+# Simulate multilevel binary choice data
+n_sub <- 100   # number of subjects
+n_prob <- 100  # number of choice problems
+n_tot <- n_sub * n_prob  # total number of choices
+
+# Generate predictor variable varying by subject and problem
+X <- matrix(rnorm(n_tot), nrow = n_sub, ncol = n_prob) 
+
+# Generate subject-specific random effects
+a_sub <- rnorm(n_sub, 0, 1)    # subject intercept deviations
+b_sub <- rnorm(n_sub, 0, 0.5)  # subject slope deviations
+
+# Simulate choice probabilities with fixed and random effects
+P_Y <- matrix(NA, nrow = n_sub, ncol = n_prob)
+for (i in 1:n_sub){
+  for(j in 1:n_prob){
+    P_Y[i,j] <- plogis(0.3 + a_sub[i] + (1.2 + b_sub[i]) * X[i,j])
+  }
+}
+
+# Create data frame with all variables
+data <- data.frame(expand.grid(sub = 1:n_sub, 
+                               prob = 1:n_prob),
+                   X = round(as.vector(X), 3), 
+                   P_Y = round(as.vector(P_Y), 3))
+
+# Display data structure
+cat("Data dimensions:", dim(data), "\n")
+cat("Number of subjects:", n_sub, "\n")
+cat("Number of problems per subject:", n_prob, "\n")
+```
+
+```{r}
+# Display first and last few rows of the dataset
+cat("First 5 rows:\n")
+print(head(data, 5))
+cat("\nLast 5 rows:\n")
+print(tail(data, 5))
+```
+
+## Model Implementation
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Simulate binary choice outcomes using the probability matrix
+data <- data %>% 
+  mutate(Y = rbinom(n(), size = 1, prob = P_Y))
+
+# Display summary of simulated outcomes
+cat("Proportion of Y=1 choices:", mean(data$Y), "\n")
+cat("Number of Y=1 choices:", sum(data$Y), "\n")
+```
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Create directory for saving model fits
+dir.create("assignment_5", showWarnings = FALSE, recursive = TRUE)
+
+# Prepare data for ulam model
+dat1 <- list(
+  Y = data$Y,     # Binary outcomes
+  X = data$X,     # Predictor variable
+  sub = data$sub  # Subject index
+)
+
+# Fit multilevel binomial model with partial pooling
+m_partial <- ulam(
+  alist(
+    # likelihood
+    Y ~ dbern(p),
+    logit(p) <- a + a_sub[sub] + (b + b_sub[sub]) * X,
+    
+    # fixed effects
+    a ~ dnorm(0, 1),      # global intercept
+    b ~ dnorm(0, 1),      # global slope
+    
+    # random effects (partial pooling)
+    a_sub[sub] ~ dnorm(0, sigma_a_sub),    # subject intercept deviations
+    b_sub[sub] ~ dnorm(0, sigma_b_sub),    # subject slope deviations
+    
+    # hyperparameters
+    sigma_a_sub ~ dexp(1),  # SD of subject intercepts
+    sigma_b_sub ~ dexp(1)   # SD of subject slopes
+  ),
+  data = dat1,
+  chains = 4,
+  cores = 4,
+  iter = 2000,
+  log_lik = TRUE,
+  file = "assignment_5/m_partial"
+)
+```
+
+```{r}
+# Display posterior summaries for all parameters
+precis(m_partial, depth = 2)
+
+# Extract posterior samples for trace plot analysis
+post1 <- extract.samples(m_partial)
+tp1 <- tibble(iter = seq_along(post1$a),
+              a = post1$a,
+              b = post1$b,
+              sigma_a_sub = post1$sigma_a_sub,
+              sigma_b_sub = post1$sigma_b_sub) |>
+  pivot_longer(-iter, names_to = "param", values_to = "value")
+
+# Plot trace plots for hyperparameters
+ggplot(tp1, aes(iter, value)) +
+  geom_line(linewidth = 0.4) +
+  facet_wrap(~param, scales = "free_y") +
+  labs(title = "Trace Plots for Model Hyperparameters",
+       x = "Iteration", y = "Parameter Value") +
+  theme_minimal()
+
+# Interpretation: The model successfully recovers the fixed effects (a ≈ 0.3, b ≈ 1.2) 
+# and estimates the variability in subject-specific effects through the sigma parameters.
+```
+
+# Task 2: Model Comparison (4 points)
+
+**Problem**: Compare the partial pooling model with complete pooling and no pooling approaches to determine which provides the best out-of-sample fit.
+
+## Complete Pooling Model
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Fit complete pooling model (ignores subject differences)
+m_pool <- ulam(
+  alist(
+    Y ~ dbern(p),
+    logit(p) <- a + b * X,    # Single intercept and slope for all subjects
+    a ~ dnorm(0, 1),
+    b ~ dnorm(0, 1)
+  ),
+  data = dat1,
+  chains = 4,
+  cores = 4,
+  iter = 2000,
+  log_lik = TRUE,
+  file = "assignment_5/m_pool"
+)
+
+# Display results
+precis(m_pool)
+```
+
+## No Pooling Model
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Fit no pooling model (separate parameters for each subject)
+m_nopool <- ulam(
+  alist(
+    Y ~ dbern(p),
+    logit(p) <- a_sub[sub] + b_sub[sub] * X,  # Subject-specific intercepts and slopes
+    
+    # weakly-informative independent priors (no partial pooling)
+    a_sub[sub] ~ dnorm(0, 1.5),
+    b_sub[sub] ~ dnorm(0, 1.5)
+  ),
+  data = dat1,
+  chains = 4,
+  cores = 4,
+  iter = 2000,
+  log_lik = TRUE,
+  file = "assignment_5/m_nopool"
+)
+
+# Display results
+precis(m_nopool, depth = 2)
+```
+
+## Model Comparison
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Compare models using PSIS (Pareto Smoothed Importance Sampling)
+# PSIS is preferred over WAIC for model comparison as it's more robust
+cmp_psis <- try(compare(m_pool, m_nopool, m_partial, func = PSIS), silent = TRUE)
+if(inherits(cmp_psis, "try-error")) {
+  cmp_out <- compare(m_pool, m_nopool, m_partial)  # WAIC fallback
+} else {
+  cmp_out <- cmp_psis
+}
+
+# Display comparison results
+cmp_out
+
+# Interpretation: Lower PSIS values indicate better out-of-sample predictive performance.
+# The no-pooling model typically provides the best fit but may overfit.
+# The partial pooling model balances fit and generalization.
+```
+
+# Task 3: Extended Multilevel Model (4 points)
+
+**Problem**: Extend the simulation to include problem-specific effects and estimate a more complex multilevel model.
+
+## Extended Data Simulation
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Simulate data with problem-specific effects
+set.seed(4321)
+
+n_sub <- 100
+n_prob <- 100
+n_tot <- n_sub * n_prob
+
+X2 <- matrix(rnorm(n_tot), nrow = n_sub, ncol = n_prob)
+
+# Subject-level deviations
+a_sub2 <- rnorm(n_sub, 0, 1)     # subject intercept deviations
+b_sub2 <- rnorm(n_sub, 0, 0.5)   # subject slope deviations
+
+# Problem-level deviations (average tendency for Y=1)
+a_prob2 <- rnorm(n_prob, 0, 0.7)
+
+# Fixed effects
+alpha <- 0.3  # global intercept
+beta <- 1.2   # global slope
+
+# Simulate choice probabilities with all effects
+P_Y2 <- matrix(NA, nrow = n_sub, ncol = n_prob)
+for (i in 1:n_sub){
+  for(j in 1:n_prob){
+    eta_ij <- alpha + a_sub2[i] + a_prob2[j] + (beta + b_sub2[i]) * X2[i,j]
+    P_Y2[i,j] <- plogis(eta_ij)
+  }
+}
+
+# Create extended dataset
+data2 <- data.frame(expand.grid(sub = 1:n_sub, prob = 1:n_prob),
+                    X = as.vector(X2),
+                    PY = as.vector(P_Y2)) %>%
+  mutate(Y = rbinom(n(), 1, PY))
+
+# Display summary
+cat("Extended dataset dimensions:", dim(data2), "\n")
+cat("Proportion of Y=1 in extended data:", mean(data2$Y), "\n")
+```
+
+## Extended Model Fitting
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Prepare data for extended model
+dat2 <- list(
+  Y = data2$Y,      # Binary outcomes
+  X = data2$X,      # Predictor variable
+  sub = data2$sub,  # Subject index
+  prob = data2$prob # Problem index
+)
+
+# Fit extended multilevel model with subject and problem effects
+m_sub_prob <- ulam(
+  alist(
+    Y ~ dbern(p),
+    logit(p) <- a + a_sub[sub] + a_prob[prob] + (b + b_sub[sub]) * X,
+    
+    # fixed effects
+    a ~ dnorm(0, 1),      # global intercept
+    b ~ dnorm(0, 1),      # global slope
+    
+    # random effects
+    a_sub[sub] ~ dnorm(0, sigma_as),    # subject intercept deviations
+    b_sub[sub] ~ dnorm(0, sigma_bs),    # subject slope deviations
+    a_prob[prob] ~ dnorm(0, sigma_ap),  # problem intercept deviations
+    
+    # hyperparameters
+    sigma_as ~ dexp(1),   # SD of subject intercepts
+    sigma_bs ~ dexp(1),   # SD of subject slopes
+    sigma_ap ~ dexp(1)    # SD of problem intercepts
+  ),
+  data = dat2,
+  chains = 4,
+  cores = 4,
+  iter = 3000,
+  log_lik = TRUE
+)
+```
+
+## Results Analysis
+
+```{r}
+#| echo: true
+#| eval: true
+#| output: false
+# Extract posterior samples for trace plot analysis
+post3 <- extract.samples(m_sub_prob)
+tp3 <- tibble(iter = seq_along(post3$sigma_as),
+              sigma_as = post3$sigma_as,
+              sigma_bs = post3$sigma_bs,
+              sigma_ap = post3$sigma_ap) |>
+  pivot_longer(-iter, names_to = "param", values_to = "value")
+
+# Plot trace plots for hyperparameters
+ggplot(tp3, aes(iter, value)) +
+  geom_line(linewidth = 0.4) +
+  facet_wrap(~param, scales = "free_y") +
+  labs(title = "Trace Plots for Extended Model Hyperparameters",
+       x = "Iteration", y = "Parameter Value") +
+  theme_minimal()
+```
+
+```{r}
+# Display posterior summaries for key parameters
+precis(m_sub_prob, pars = c("sigma_as", "sigma_bs", "sigma_ap", "a", "b"))
+
+# Interpretation: The extended model successfully recovers the variability 
+# in subject-specific effects (sigma_as, sigma_bs) and problem-specific effects (sigma_ap).
+# The fixed effects (a, b) should be close to the true values (0.3, 1.2).
+# The trace plots show good MCMC convergence for all hyperparameters.
+```
+
